@@ -125,11 +125,59 @@ and retains US rules. See [WCN6855_notes.md](WCN6855_notes.md) for more informat
 Need `dnsmasq` to work. NetworkManager run its own instance of `dnsmasq` as
 DHCP server.
 
-There are some issue with access point feature in NetworkManager:
+### Some Android devices can't connect to the access point
 
-* Can't create WPA3 access point.
-* The network confuse some device and cause connection failure (Nexus 6 running of 
-LineageOS can connect by Pixel 5a running stock ROM failed to connect).
+Symptom: some devices connect fine (Nexus 6 on LineageOS, OPPO Find X8 on
+Android 16) but others don't (Pixel 5a on stock Android 14). Android shows
+"Can't connect. Try again later."; the PC never sees an association attempt.
+
+Cause: a Wi-Fi connection created in Plasma Network settings in access point
+mode with "WPA/WPA2 Personal" security leaves `proto`, `pairwise` and `group`
+empty. NetworkManager then uses wpa_supplicant's defaults, so the AP becomes
+WPA1+WPA2 with TKIP+CCMP, which forces the **group cipher to TKIP**. NM also
+advertises SAE (WPA3) on the same AP, so it is effectively WPA2/WPA3
+transition mode:
+
+```
+[WPA-PSK-CCMP+TKIP][RSN-PSK+PSK-SHA256+SAE-CCMP+TKIP]
+```
+
+Android auto-upgrades the saved network to WPA3-SAE, which only allows
+CCMP/GCMP group ciphers. The phone's wpa_supplicant rejects the AP:
+
+```
+skip RSN IE - GTK cipher mismatch
+reject due to mismatch with WPA/WPA2
+```
+
+Devices where the vendor enabled `config_wifiSaeUpgradeOffloadEnabled`
+(check `mIsWpa3SaeUpgradeOffloadEnabled` in `dumpsys wifi`) merge the PSK and
+SAE cipher sets, accept the TKIP group cipher and connect with SAE + GTK TKIP;
+devices without it (Pixel 5a) fail.
+
+Plasma's own Hotspot button has the same problem, see
+[KDE bug 449265](https://bugs.kde.org/show_bug.cgi?id=449265). GNOME and
+`nmcli device wifi hotspot` set these fields explicitly and are not affected.
+
+Fix: restrict the AP profile to RSN/CCMP, then restart it:
+
+```
+nmcli connection modify PROFILE 802-11-wireless-security.proto rsn \
+  802-11-wireless-security.pairwise ccmp 802-11-wireless-security.group ccmp
+nmcli connection down PROFILE; nmcli connection up PROFILE
+```
+
+The AP then advertises `[WPA2-PSK-CCMP][RSN-PSK+PSK-SHA256+SAE-CCMP]`. If some
+device still can't join, try without `proto rsn` (only `pairwise`/`group` `ccmp`
+are strictly needed).
+
+Notes:
+
+* Phones that failed before may keep the network temporarily disabled; toggle
+  Wi-Fi off/on on the phone to make it retry immediately.
+* Plasma's connection editor doesn't expose these fields. After editing the
+  profile's security settings in Plasma, check that they are still set:
+  `nmcli -f 802-11-wireless-security connection show PROFILE`.
 
 # Bluetooth
 
