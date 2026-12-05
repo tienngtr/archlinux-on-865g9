@@ -340,6 +340,27 @@ Create `${XDG_CONFIG_HOME}/chromium-flags.conf` with the following content:
 --enable-features=AcceleratedVideoEncoder
 ```
 
+# USB-C
+
+## USB-C controller may get stuck
+
+Symptom: a bus-powered device (e.g. a USB-C DAC dongle) plugged directly into
+either USB-C port is ignored, with no kernel message at all, but works through
+a dock. BIOS reports the USB-C controller firmware as `0.0.0`:
+
+```
+$ cat "/sys/class/firmware-attributes/hp-bioscfg/attributes/USB Type-C Controller(s) Firmware Version:/current_value"
+TPS65994 : 0.0.0
+```
+
+The healthy value is `TPS65994 : 8.5.0`. Fix: shut down, unplug everything
+including the charger, hold the power button for 30 seconds (EC reset). A
+normal reboot doesn't help. See [USB-C_notes.md](USB-C_notes.md) for details.
+
+`ucsi_acpi` never binds on this laptop, so `/sys/class/typec` is empty. This is
+harmless: the firmware reports UCSI version 0. Forcing the driver to bind works
+but its port state is unreliable; see [USB-C_notes.md](USB-C_notes.md#ucsi-driver-not-bound).
+
 # Power management
 
 ## Improve S0 power consumption
@@ -352,6 +373,26 @@ or by pressing any key on the keyboard.
 
 Disable waking from touchpad (by disabling correspondin I2C device) doesn't
 improve power consumption.
+
+## USB devices that wake the laptop immediately
+
+Some USB devices wake the laptop from sleep within seconds. With
+`pm_debug_messages` on the kernel command line, the log shows
+`PM: Triggering wakeup from IRQ 36` (wake signal from the USB-C controllers).
+
+Known offender: JCALLY JM12 USB-C DAC (KTMicro KT02H20, `31b2:0111`). Fix:
+usbcore quirk `m` (`USB_QUIRK_DISCONNECT_SUSPEND`), which disconnects the
+device before suspend. `usbcore` is built into the kernel, so this can't go in
+`/etc/modprobe.d`. `systemd-boot` joins multiple `options` lines, so add it to
+the boot entries on its own line with a comment:
+
+```
+# JCALLY JM12 USB-C DAC wakes the laptop from s2idle immediately.
+options usbcore.quirks=31b2:0111:m
+```
+
+Comments must be on their own line. Put further quirks in the same parameter,
+comma-separated; a second `usbcore.quirks=` overrides the first.
 
 # Vietnamese input method
 
